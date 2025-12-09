@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Đếm ngược và Bấm giờ</title>
+    <!-- Tải Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&display=swap" rel="stylesheet">
+    <style>
+        /* Thiết lập font Inter và nền đen */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #000000; /* Nền đen tuyệt đối */
+        }
+        /* Cấu hình hiển thị chính để căn giữa và có nền nhẹ */
+        #timer-display {
+            text-align: center;
+            background-color: #1a1a1a; /* Nền tối nhẹ cho khu vực hiển thị số */
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.1); /* Tạo hiệu ứng sáng nhẹ */
+        }
+        /* Đảm bảo chữ số đủ lớn và dễ đọc */
+        .timer-font {
+            font-weight: 900; /* Extra Black */
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- Audio Element for Sound Notification -->
+    <!-- Đã thay thế URL nguồn âm thanh để đảm bảo khả năng tương thích cao hơn -->
+    <audio id="start-sound" src="https://assets.mixkit.co/sfx/preview/mixkit-church-bell-single-strike-2068.mp3"></audio>
+
+    <div class="w-full max-w-md p-4">
+        
+        <!-- Main Title / Status Display -->
+        <h1 id="main-title" class="text-3xl font-extrabold text-white mb-8 text-center h-16 flex items-center justify-center">
+            Đếm ngược 10s
+        </h1>
+        
+        <!-- Timer Display -->
+        <div id="timer-display" class="timer-font text-6xl md:text-7xl font-mono text-white p-6 md:p-8 rounded-xl mb-8 border border-gray-700/50">
+            00:10
+        </div>
+
+        <!-- Controls -->
+        <div class="flex justify-center space-x-4">
+            <button id="start-btn" class="flex-1 py-4 px-6 text-xl font-bold rounded-xl transition duration-300 transform hover:scale-105 shadow-xl bg-green-600 text-white hover:bg-green-700 active:bg-green-800">
+                BẮT ĐẦU
+            </button>
+            <button id="reset-btn" class="py-4 px-6 text-xl font-bold rounded-xl transition duration-300 transform hover:scale-105 shadow-xl bg-red-600 text-white hover:bg-red-700 active:bg-red-800" disabled>
+                ĐẶT LẠI
+            </button>
+        </div>
+        
+        <!-- Status Text - Dùng để hiển thị trạng thái tạm dừng, v.v. -->
+        <p id="status-text" class="text-lg text-gray-400 mt-6 font-semibold text-center h-6"></p>
+    </div>
+
+    <script>
+        // FIREBASE SETUP - REQUIRED GLOBAL VARIABLES (Not used for this local timer)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        // --- CÁC BIẾN TOÀN CỤC ---
+        let intervalId;
+        let isRunning = false;
+        let isCountdownPhase = true;
+        let startTime = 0;
+        let elapsedTime = 0;
+        let countdownRemaining = 10000; // 10 giây = 10000ms
+        const initialCountdownTime = 10000; // Cố định 10s
+
+        // --- TRUY CẬP CÁC PHẦN TỬ DOM ---
+        const mainTitle = document.getElementById('main-title');
+        const timerDisplay = document.getElementById('timer-display');
+        const startBtn = document.getElementById('start-btn');
+        const resetBtn = document.getElementById('reset-btn');
+        const statusText = document.getElementById('status-text');
+        const startSound = document.getElementById('start-sound');
+
+        // --- HÀM ĐỊNH DẠNG THỜI GIAN ---
+        function formatTime(ms) {
+            // Định dạng cho Stopwatch: MM:SS.CS
+            const totalSeconds = Math.floor(ms / 1000);
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = totalSeconds % 60;
+            const centiseconds = Math.floor((ms % 1000) / 10);
+
+            return (
+                String(minutes).padStart(2, '0') + ':' +
+                String(seconds).padStart(2, '0') + '.' +
+                String(centiseconds).padStart(2, '0')
+            );
+        }
+
+        function formatCountdown(ms) {
+             // Định dạng cho Countdown: SS
+            const seconds = Math.ceil(ms / 1000); 
+            return String(seconds).padStart(2, '0');
+        }
+
+        // --- CẬP NHẬT GIAO DIỆN HIỂN THỊ ---
+        function updateDisplay() {
+            if (isCountdownPhase) {
+                // Hiển thị Giây đếm ngược (VD: 00:08)
+                timerDisplay.textContent = '00:' + formatCountdown(countdownRemaining);
+                timerDisplay.classList.remove('text-green-400');
+                timerDisplay.classList.add('text-yellow-400');
+            } else {
+                // Hiển thị Bấm giờ (MM:SS.CS)
+                timerDisplay.textContent = formatTime(elapsedTime);
+                timerDisplay.classList.remove('text-yellow-400');
+                timerDisplay.classList.add('text-green-400');
+            }
+        }
+
+        // --- PHÁT ÂM THANH BÁO HIỆU ---
+        function playStartSound() {
+            startSound.currentTime = 0;
+            startSound.play().catch(e => console.error("Lỗi phát âm thanh:", e));
+        }
+
+        // --- LOGIC ĐẾM NGƯỢC (COUNTDOWN) ---
+        function startCountdown() {
+            mainTitle.textContent = "ĐANG ĐẾM NGƯỢC (10s)"; // Tiêu đề chính trong khi đếm ngược
+            statusText.textContent = "Chuẩn bị...";
+            
+            let lastUpdate = Date.now();
+
+            intervalId = setInterval(() => {
+                const now = Date.now();
+                const delta = now - lastUpdate;
+                lastUpdate = now;
+                
+                countdownRemaining -= delta; 
+                
+                if (countdownRemaining <= 0) {
+                    clearInterval(intervalId);
+                    
+                    // 1. PHÁT ÂM THANH
+                    playStartSound(); 
+
+                    // 2. CHUYỂN SANG BẤM GIỜ
+                    isCountdownPhase = false;
+                    elapsedTime = 0; 
+                    startTime = Date.now(); 
+                    
+                    // CẬP NHẬT TIÊU ĐỀ CHÍNH SAU KHI KẾT THÚC ĐẾM NGƯỢC
+                    mainTitle.textContent = "BẮT ĐẦU TÍNH GIỜ"; 
+                    statusText.textContent = "Đang chạy...";
+
+                    startStopwatch(); 
+                } else {
+                    updateDisplay();
+                }
+            }, 50); 
+        }
+
+        // --- LOGIC BẤM GIỜ (STOPWATCH) ---
+        function startStopwatch() {
+            intervalId = setInterval(() => {
+                elapsedTime = Date.now() - startTime;
+                updateDisplay();
+            }, 10); 
+        }
+
+        // --- HÀM XỬ LÝ CHUNG CHO NÚT BẮT ĐẦU/TẠM DỪNG ---
+        function toggleStartPause() {
+            if (isRunning) {
+                // TẠM DỪNG (PAUSE)
+                clearInterval(intervalId);
+                isRunning = false;
+                startBtn.textContent = "TIẾP TỤC";
+                startBtn.classList.remove('bg-yellow-500', 'hover:bg-yellow-600', 'bg-green-600', 'hover:bg-green-700');
+                startBtn.classList.add('bg-blue-600', 'hover:bg-blue-700');
+                
+                if (!isCountdownPhase) {
+                    elapsedTime = Date.now() - startTime;
+                }
+
+                mainTitle.classList.add('text-gray-400');
+                statusText.textContent = "ĐÃ TẠM DỪNG";
+
+            } else {
+                // BẮT ĐẦU HOẶC TIẾP TỤC (START/RESUME)
+                isRunning = true;
+                resetBtn.disabled = false;
+                startBtn.textContent = "TẠM DỪNG";
+                // Chuyển sang màu vàng (hoặc xanh dương nếu đang resume từ pause)
+                if (isCountdownPhase) {
+                     startBtn.classList.remove('bg-green-600', 'hover:bg-green-700');
+                     startBtn.classList.add('bg-yellow-500', 'hover:bg-yellow-600');
+                } else {
+                     startBtn.classList.remove('bg-blue-600', 'hover:bg-blue-700');
+                     startBtn.classList.add('bg-yellow-500', 'hover:bg-yellow-600');
+                }
+               
+                mainTitle.classList.remove('text-gray-400');
+
+                if (isCountdownPhase) {
+                    // Bắt đầu Đếm ngược 10s
+                    startCountdown();
+                } else {
+                    // Tiếp tục Bấm giờ
+                    startTime = Date.now() - elapsedTime; 
+                    startStopwatch();
+                    mainTitle.textContent = "BẮT ĐẦU TÍNH GIỜ";
+                    statusText.textContent = "Đang chạy...";
+                }
+            }
+        }
+
+        // --- HÀM ĐẶT LẠI ---
+        function resetTimer() {
+            clearInterval(intervalId);
+            isRunning = false;
+            isCountdownPhase = true;
+            elapsedTime = 0;
+            countdownRemaining = initialCountdownTime; 
+            
+            // Khôi phục trạng thái ban đầu
+            updateDisplay();
+            startBtn.textContent = "BẮT ĐẦU";
+            // Đặt lại màu nút về Xanh lá
+            startBtn.classList.remove('bg-yellow-500', 'hover:bg-yellow-600', 'bg-blue-600', 'hover:bg-blue-700');
+            startBtn.classList.add('bg-green-600', 'hover:bg-green-700');
+            resetBtn.disabled = true;
+            mainTitle.textContent = "Đếm ngược 10s"; // Tiêu đề mặc định
+            mainTitle.classList.remove('text-gray-400');
+            statusText.textContent = ""; // Xóa text trạng thái phụ
+        }
+
+        // --- GÁN SỰ KIỆN VÀO CÁC NÚT ---
+        startBtn.addEventListener('click', toggleStartPause);
+        resetBtn.addEventListener('click', resetTimer);
+
+        // Khởi tạo trạng thái ban đầu
+        resetTimer();
+    </script>
+</body>
+</html>
